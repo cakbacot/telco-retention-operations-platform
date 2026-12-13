@@ -1,0 +1,764 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RetainOps — Operasional Retensi &amp; Prediksi Churn Pelanggan</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app" v-cloak>
+
+  <!-- ==================== LAYAR MASUK (LOGIN) ==================== -->
+  <section v-if="!user" class="login-shell">
+    <div class="login-editorial">
+      <div>
+        <div class="brand-lockup">
+          <span class="brand-mark"><span class="brand-dot"></span>RETAINOPS</span>
+          <span class="folio-tag">DIVISI RETENSI PELANGGAN TELEKOMUNIKASI</span>
+        </div>
+        <h1 class="login-title">Prioritas Intervensi Retensi Berbasis Risiko Churn.</h1>
+        <p class="login-desc">
+          Sistem kerja internal untuk memantau eksposur pendapatan bulanan (MRR) pelanggan berisiko berhenti berlangganan,
+          menjalankan evaluasi model PyTorch (<code>churn_model.pth</code>), serta mengelola siklus tindak lanjut kasus retensi secara teraudit.
+        </p>
+      </div>
+
+      <div class="login-spec-grid">
+        <div>
+          <div class="spec-label">ROC-AUC Data Uji</div>
+          <div class="spec-val">0.8418</div>
+        </div>
+        <div>
+          <div class="spec-label">Recall Kelas Churn</div>
+          <div class="spec-val">78.3%</div>
+        </div>
+        <div>
+          <div class="spec-label">Kontrol Akses</div>
+          <div class="spec-val">3 Peran RBAC</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="login-panel">
+      <span class="folio-tag">00 / AUTENTIKASI SESI</span>
+      <h2 class="section-heading">Masuk ke Ruang Kerja</h2>
+
+      <div v-if="authError" class="banner banner-error" role="alert">
+        <span>{{ authError }}</span>
+      </div>
+
+      <form @submit.prevent="handleLogin">
+        <div class="field" style="margin-bottom: 14px;">
+          <label for="login-username">Username</label>
+          <input id="login-username" type="text" v-model.trim="loginForm.username" autocomplete="username" required>
+        </div>
+        <div class="field" style="margin-bottom: 20px;">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" v-model="loginForm.password" autocomplete="current-password" required>
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%;" :disabled="busy">
+          {{ busy ? 'Memverifikasi...' : 'Masuk' }}
+        </button>
+      </form>
+
+      <div class="demo-strip">
+        <span class="folio-tag">ISI CEPAT AKUN DEMO (LINGKUNGAN LOKAL)</span>
+        <div class="demo-grid">
+          <button type="button" class="demo-btn" @click="fillDemo('agent', 'AgentRetensi!2026')">
+            <span><strong>agent</strong> — Retention Specialist</span>
+            <span class="folio-tag">Operasional Harian</span>
+          </button>
+          <button type="button" class="demo-btn" @click="fillDemo('lead', 'LeadRetensi!2026')">
+            <span><strong>lead</strong> — Retention Team Lead</span>
+            <span class="folio-tag">Supervisor &amp; Batch CSV</span>
+          </button>
+          <button type="button" class="demo-btn" @click="fillDemo('admin', 'AdminRetensi!2026')">
+            <span><strong>admin</strong> — System Administrator</span>
+            <span class="folio-tag">Akses Penuh &amp; Akun</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== RUANG KERJA UTAMA ==================== -->
+  <template v-else>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-brand">
+          <span class="brand-mark"><span class="brand-dot"></span>RETAINOPS</span>
+        </div>
+
+        <nav class="nav-tabs" aria-label="Menu Utama">
+          <button
+            v-for="t in visibleTabs"
+            :key="t.id"
+            type="button"
+            class="nav-tab"
+            :class="{ active: activeTab === t.id }"
+            @click="switchTab(t.id)"
+          >
+            <span class="nav-idx">{{ t.idx }}</span>
+            <span>{{ t.label }}</span>
+          </button>
+        </nav>
+
+        <div class="topbar-user">
+          <div class="user-meta">
+            <span class="user-name">{{ user.full_name }}</span>
+            <span class="role-tag">Peran: {{ user.role }}</span>
+          </div>
+          <button type="button" class="btn btn-sm" @click="logout">Keluar</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <div v-if="flashError" class="banner banner-error" role="alert">
+        <span>{{ flashError }}</span>
+        <button type="button" class="btn btn-sm" @click="flashError = ''">Tutup</button>
+      </div>
+      <div v-if="flashOk" class="banner banner-ok" role="status">
+        <span>{{ flashOk }}</span>
+        <button type="button" class="btn btn-sm" @click="flashOk = ''">Tutup</button>
+      </div>
+
+      <!-- ==================== 01 RINGKASAN OPERASIONAL ==================== -->
+      <section v-if="activeTab === 'dashboard' && summary">
+        <div class="page-head">
+          <div>
+            <span class="folio-tag">01 / RINGKASAN EKSEKUTIF &amp; OPERASIONAL</span>
+            <h1 class="page-title">Pemantauan Risiko Churn &amp; Kinerja Retensi</h1>
+            <p class="page-sub">Agregasi langsung dari direktori pelanggan aktif, hasil skor model terakhir, dan status penyelesaian kasus retensi.</p>
+          </div>
+          <button type="button" class="btn" @click="loadDashboard">Muat Ulang Data</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-cell">
+            <div class="spec-label">Total Pelanggan Terpantau</div>
+            <div class="kpi-num">{{ summary.total_customers }}</div>
+            <div class="kpi-foot num">Total MRR: USD {{ summary.mrr_total.toFixed(2) }} / bln</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="spec-label">Pelanggan Risiko Tinggi</div>
+            <div class="kpi-num accent">{{ summary.high_risk_count }}</div>
+            <div class="kpi-foot num">Probabilitas churn &ge; 65.0%</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="spec-label">Eksposur MRR Risiko Tinggi</div>
+            <div class="kpi-num">USD {{ summary.mrr_high_risk.toFixed(0) }}</div>
+            <div class="kpi-foot num">{{ mrrShare(summary.mrr_high_risk) }}% dari seluruh tagihan bulanan</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="spec-label">Tingkat Retensi Berhasil</div>
+            <div class="kpi-num">{{ summary.retention_success_rate.toFixed(1) }}%</div>
+            <div class="kpi-foot num">{{ summary.retained_cases_count }} bertahan vs {{ summary.churned_cases_count }} churn ({{ summary.open_cases_count }} kasus aktif)</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Distribusi Eksposur Pendapatan Bulanan (MRR) Berdasarkan Segmen Risiko</h2>
+            <span class="folio-tag num">TOTAL USD {{ summary.mrr_total.toFixed(2) }}</span>
+          </div>
+          <div class="panel-body">
+            <div class="exposure-bar" role="img" aria-label="Proporsi MRR per kategori risiko">
+              <div class="exp-seg-high" :style="{ width: mrrShare(summary.mrr_high_risk) + '%' }"></div>
+              <div class="exp-seg-mid" :style="{ width: mrrShare(summary.mrr_medium_risk) + '%' }"></div>
+              <div class="exp-seg-low" :style="{ width: mrrShare(summary.mrr_low_risk) + '%' }"></div>
+            </div>
+            <div class="exposure-legend">
+              <div class="exp-item">
+                <div class="spec-label"><span class="swatch" style="background:#FF4F00;"></span>Risiko Tinggi (&ge; 65%)</div>
+                <div class="spec-val num">USD {{ summary.mrr_high_risk.toFixed(2) }} ({{ summary.high_risk_count }} akun)</div>
+              </div>
+              <div class="exp-item">
+                <div class="spec-label"><span class="swatch" style="background:#111315;"></span>Risiko Sedang (35%–64%)</div>
+                <div class="spec-val num">USD {{ summary.mrr_medium_risk.toFixed(2) }} ({{ summary.medium_risk_count }} akun)</div>
+              </div>
+              <div class="exp-item">
+                <div class="spec-label"><span class="swatch" style="background:#D5D9E0;"></span>Risiko Rendah (&lt; 35%)</div>
+                <div class="spec-val num">USD {{ summary.mrr_low_risk.toFixed(2) }} ({{ summary.low_risk_count }} akun)</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Distribusi Siklus Kasus Retensi</h2>
+              <button type="button" class="btn btn-sm" @click="switchTab('cases')">Buka Daftar Kasus</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Status Siklus</th><th>Jumlah Kasus</th><th>Keterangan Operasional</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><span class="badge">Open</span></td><td class="num"><strong>{{ summary.cases_by_status['Open'] || 0 }}</strong></td><td>Menunggu kontak pertama petugas retensi</td></tr>
+                  <tr><td><span class="badge badge-mid">Contacted</span></td><td class="num"><strong>{{ summary.cases_by_status['Contacted'] || 0 }}</strong></td><td>Pelanggan telah dihubungi, identifikasi keluhan</td></tr>
+                  <tr><td><span class="badge badge-mid">Offer Sent</span></td><td class="num"><strong>{{ summary.cases_by_status['Offer Sent'] || 0 }}</strong></td><td>Penawaran diskon/kontrak dikirim, menunggu keputusan</td></tr>
+                  <tr><td><span class="badge badge-low">Retained</span></td><td class="num"><strong>{{ summary.cases_by_status['Retained'] || 0 }}</strong></td><td>Selesai — pelanggan sepakat tetap berlangganan</td></tr>
+                  <tr><td><span class="badge badge-high">Churned</span></td><td class="num"><strong>{{ summary.cases_by_status['Churned'] || 0 }}</strong></td><td>Selesai — pelanggan berhenti berlangganan</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" v-if="modelInfo">
+            <div class="panel-head">
+              <h2 class="panel-title">Spesifikasi &amp; Validasi Model Inferensi</h2>
+              <span class="folio-tag">{{ modelInfo.model_file }}</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Metrik Evaluasi</th><th>Data Latih (n=5.634)</th><th>Data Uji (n=1.409)</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>ROC-AUC</td><td class="num">{{ modelInfo.metrics.train.roc_auc.toFixed(4) }}</td><td class="num"><strong>{{ modelInfo.metrics.test.roc_auc.toFixed(4) }}</strong></td></tr>
+                  <tr><td>Recall (Kelas Churn)</td><td class="num">{{ (modelInfo.metrics.train.recall * 100).toFixed(2) }}%</td><td class="num"><strong>{{ (modelInfo.metrics.test.recall * 100).toFixed(2) }}%</strong></td></tr>
+                  <tr><td>Precision (Kelas Churn)</td><td class="num">{{ (modelInfo.metrics.train.precision * 100).toFixed(2) }}%</td><td class="num">{{ (modelInfo.metrics.test.precision * 100).toFixed(2) }}%</td></tr>
+                  <tr><td>Accuracy</td><td class="num">{{ (modelInfo.metrics.train.accuracy * 100).toFixed(2) }}%</td><td class="num">{{ (modelInfo.metrics.test.accuracy * 100).toFixed(2) }}%</td></tr>
+                  <tr><td>F1-Score</td><td class="num">{{ modelInfo.metrics.train.f1.toFixed(4) }}</td><td class="num">{{ modelInfo.metrics.test.f1.toFixed(4) }}</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 02 ANTREAN PELANGGAN ==================== -->
+      <section v-if="activeTab === 'customers'">
+        <div class="page-head">
+          <div>
+            <span class="folio-tag">02 / DIREKTORI &amp; ANTREAN PRIORITAS PELANGGAN</span>
+            <h1 class="page-title">Antrean Risiko Churn Pelanggan</h1>
+            <p class="page-sub">Diurutkan otomatis dari probabilitas churn tertinggi agar petugas retensi menghubungi akun paling kritis lebih dulu.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button v-if="canManageData" type="button" class="btn" @click="showAddCustomer = !showAddCustomer">
+              {{ showAddCustomer ? 'Tutup Form Pelanggan' : '+ Tambah / Perbarui Pelanggan' }}
+            </button>
+            <button type="button" class="btn btn-dark" @click="downloadCustomerCsv">Ekspor Antrean CSV</button>
+          </div>
+        </div>
+
+        <!-- Panel Tambah Pelanggan (khusus Lead / Admin) -->
+        <div v-if="showAddCustomer && canManageData" class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Registrasi / Pembaruan Profil Pelanggan &amp; Skor Otomatis</h2>
+          </div>
+          <form class="panel-body" @submit.prevent="submitNewCustomer">
+            <div class="form-grid">
+              <div class="field">
+                <label>Kode Pelanggan (A-Z, 0-9, -)</label>
+                <input type="text" v-model.trim="newCust.customer_code" placeholder="CUST-1031" required>
+              </div>
+              <div class="field">
+                <label>Nama Lengkap</label>
+                <input type="text" v-model.trim="newCust.full_name" placeholder="Nama Pelanggan" required>
+              </div>
+              <div class="field">
+                <label>Tenure (Bulan)</label>
+                <input type="number" min="0" max="100" v-model.number="newCust.tenure" required>
+              </div>
+              <div class="field">
+                <label>Jenis Kontrak</label>
+                <select v-model="newCust.Contract"><option v-for="o in opt.Contract" :key="o">{{ o }}</option></select>
+              </div>
+              <div class="field">
+                <label>Layanan Internet</label>
+                <select v-model="newCust.InternetService"><option v-for="o in opt.InternetService" :key="o">{{ o }}</option></select>
+              </div>
+              <div class="field">
+                <label>Metode Pembayaran</label>
+                <select v-model="newCust.PaymentMethod"><option v-for="o in opt.PaymentMethod" :key="o">{{ o }}</option></select>
+              </div>
+              <div class="field">
+                <label>Tagihan Bulanan (USD)</label>
+                <input type="number" min="0" max="500" step="0.01" v-model.number="newCust.MonthlyCharges" required>
+              </div>
+              <div class="field">
+                <label>Tech Support</label>
+                <select v-model="newCust.TechSupport"><option v-for="o in opt.net" :key="o">{{ o }}</option></select>
+              </div>
+            </div>
+            <div style="margin-top:16px;">
+              <button type="submit" class="btn btn-primary" :disabled="busy">Simpan &amp; Hitung Skor</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="toolbar">
+          <div class="field" style="min-width: 240px;">
+            <label for="cust-q">Cari Kode atau Nama</label>
+            <input id="cust-q" type="text" v-model="custFilter.q" placeholder="Mis. CUST-1001 atau Siti" @keyup.enter="loadCustomers">
+          </div>
+          <div class="field">
+            <label for="cust-risk">Segmen Risiko</label>
+            <select id="cust-risk" v-model="custFilter.risk" @change="loadCustomers">
+              <option value="">Semua Segmen</option>
+              <option value="Tinggi">Tinggi</option>
+              <option value="Sedang">Sedang</option>
+              <option value="Rendah">Rendah</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cust-contract">Jenis Kontrak</label>
+            <select id="cust-contract" v-model="custFilter.contract" @change="loadCustomers">
+              <option value="">Semua Kontrak</option>
+              <option v-for="o in opt.Contract" :key="o" :value="o">{{ o }}</option>
+            </select>
+          </div>
+          <button type="button" class="btn" @click="loadCustomers">Terapkan Filter</button>
+        </div>
+
+        <div class="panel">
+          <div class="table-wrap">
+            <table v-if="customers.length">
+              <thead>
+                <tr>
+                  <th>Kode</th>
+                  <th>Nama Pelanggan</th>
+                  <th>Kontrak &amp; Internet</th>
+                  <th>Tenure</th>
+                  <th>Tagihan/Bln</th>
+                  <th>Probabilitas Churn</th>
+                  <th>Risiko</th>
+                  <th>Kasus Retensi</th>
+                  <th>Tindakan</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in customers" :key="c.id">
+                  <td class="num"><strong>{{ c.customer_code }}</strong></td>
+                  <td>{{ c.full_name }}</td>
+                  <td>{{ c.contract }} &middot; {{ c.internet_service }}</td>
+                  <td class="num">{{ c.tenure }} bln</td>
+                  <td class="num">USD {{ c.monthly_charges.toFixed(2) }}</td>
+                  <td>
+                    <div class="prob-cell" v-if="c.churn_probability !== null">
+                      <div class="mini-track">
+                        <div class="mini-fill" :class="{ high: c.risk_category === 'Tinggi' }" :style="{ width: (c.churn_probability * 100) + '%' }"></div>
+                      </div>
+                      <span>{{ (c.churn_probability * 100).toFixed(1) }}%</span>
+                    </div>
+                  </td>
+                  <td><span class="badge" :class="riskBadgeClass(c.risk_category)">{{ c.risk_category || '-' }}</span></td>
+                  <td>
+                    <span v-if="c.active_case_number" class="badge" :class="caseBadgeClass(c.active_case_status)">
+                      {{ c.active_case_number }} ({{ c.active_case_status }})
+                    </span>
+                    <span v-else class="folio-tag">Belum ada</span>
+                  </td>
+                  <td>
+                    <div style="display:flex; gap:6px;">
+                      <button
+                        v-if="!c.active_case_id || ['Retained', 'Churned'].includes(c.active_case_status)"
+                        type="button"
+                        class="btn btn-sm btn-primary"
+                        @click="quickOpenCase(c)"
+                      >Buka Kasus</button>
+                      <button
+                        v-else
+                        type="button"
+                        class="btn btn-sm"
+                        @click="jumpToCase(c.active_case_id)"
+                      >Lihat Kasus</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-else class="empty-state">Tidak ada data pelanggan yang cocok dengan kriteria pencarian.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 03 KASUS RETENSI ==================== -->
+      <section v-if="activeTab === 'cases'">
+        <div class="page-head">
+          <div>
+            <span class="folio-tag">03 / MANAJEMEN SIKLUS KASUS RETENSI</span>
+            <h1 class="page-title">Tindak Lanjut &amp; Riwayat Intervensi</h1>
+            <p class="page-sub">Alur status tervalidasi: Open &rarr; Contacted &rarr; Offer Sent &rarr; Retained / Churned. Setiap perubahan wajib mencatat riwayat interaksi.</p>
+          </div>
+          <div class="toolbar" style="margin-bottom:0;">
+            <div class="field">
+              <label>Filter Status</label>
+              <select v-model="caseFilter.status" @change="loadCases">
+                <option value="">Semua Status</option>
+                <option v-for="s in caseStatuses" :key="s" :value="s">{{ s }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Prioritas</label>
+              <select v-model="caseFilter.priority" @change="loadCases">
+                <option value="">Semua Prioritas</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="split-master-detail">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Daftar Kasus ({{ cases.length }})</h2>
+            </div>
+            <div class="table-wrap">
+              <table v-if="cases.length">
+                <thead>
+                  <tr>
+                    <th>No. Kasus</th>
+                    <th>Pelanggan</th>
+                    <th>Skor</th>
+                    <th>Prioritas</th>
+                    <th>Status</th>
+                    <th>Petugas</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="cs in cases"
+                    :key="cs.id"
+                    :class="{ 'row-selected': selectedCase && selectedCase.id === cs.id }"
+                    style="cursor:pointer;"
+                    @click="selectCase(cs)"
+                  >
+                    <td class="num"><strong>{{ cs.case_number }}</strong></td>
+                    <td>{{ cs.customer_name }}<br><span class="folio-tag">{{ cs.customer_code }}</span></td>
+                    <td class="num">{{ cs.churn_probability !== null ? (cs.churn_probability * 100).toFixed(1) + '%' : '-' }}</td>
+                    <td><span class="badge" :class="cs.priority === 'High' ? 'badge-high' : ''">{{ cs.priority }}</span></td>
+                    <td><span class="badge" :class="caseBadgeClass(cs.status)">{{ cs.status }}</span></td>
+                    <td>{{ cs.assignee_name || 'Belum ditugaskan' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-else class="empty-state">Tidak ada kasus retensi untuk filter ini.</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">{{ selectedCase ? 'Detail Kasus ' + selectedCase.case_number : 'Pilih Kasus' }}</h2>
+              <span v-if="selectedCase" class="badge" :class="caseBadgeClass(selectedCase.status)">{{ selectedCase.status }}</span>
+            </div>
+            <div class="panel-body" v-if="selectedCase">
+              <div style="margin-bottom: 14px;">
+                <div class="spec-label">Pelanggan &amp; Kontrak</div>
+                <div><strong>{{ selectedCase.customer_name }}</strong> ({{ selectedCase.customer_code }}) &middot; {{ selectedCase.contract }} &middot; Tenure {{ selectedCase.tenure }} bln &middot; USD {{ selectedCase.monthly_charges.toFixed(2) }}/bln</div>
+              </div>
+              <div style="margin-bottom: 16px; padding: 10px 12px; background: var(--canvas); border-left: 3px solid var(--accent);">
+                <div class="spec-label">Rekomendasi Penawaran Sistem</div>
+                <div>{{ selectedCase.recommended_offer }}</div>
+              </div>
+
+              <form @submit.prevent="submitCaseUpdate">
+                <div class="form-grid">
+                  <div class="field">
+                    <label>Transisi Status Berikutnya</label>
+                    <select v-model="caseEdit.status">
+                      <option v-for="st in allowedNextStatuses(selectedCase.status)" :key="st" :value="st">{{ st }}</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>Prioritas</label>
+                    <select v-model="caseEdit.priority">
+                      <option>High</option><option>Medium</option><option>Low</option>
+                    </select>
+                  </div>
+                  <div class="field" v-if="canManageData">
+                    <label>Petugas Ditugaskan</label>
+                    <select v-model="caseEdit.assigned_to">
+                      <option :value="null">-- Belum Ditugaskan --</option>
+                      <option v-for="a in assignees" :key="a.id" :value="a.id">{{ a.full_name }}</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field" style="margin-top: 12px;">
+                  <label>Penawaran yang Diterapkan</label>
+                  <input type="text" v-model="caseEdit.recommended_offer" required>
+                </div>
+                <div class="field" style="margin-top: 12px;">
+                  <label>Catatan Tindak Lanjut (Wajib)</label>
+                  <textarea v-model.trim="caseEdit.note" placeholder="Tuliskan hasil kontak telepon, tanggapan pelanggan, atau alasan keputusan..." required></textarea>
+                </div>
+                <div style="margin-top: 14px;">
+                  <button type="submit" class="btn btn-primary" :disabled="busy">Simpan Pembaruan Kasus</button>
+                </div>
+              </form>
+
+              <div style="margin-top: 24px;">
+                <span class="folio-tag">RIWAYAT INTERAKSI ({{ selectedCase.notes.length }})</span>
+                <ul class="timeline">
+                  <li v-for="n in selectedCase.notes" :key="n.id">
+                    <div class="timeline-meta">
+                      <strong>{{ n.author_name }}</strong>
+                      <span class="num">{{ n.status_from ? n.status_from + ' -> ' + n.status_to : 'Dibuka: ' + n.status_to }} &middot; {{ formatTs(n.created_at) }}</span>
+                    </div>
+                    <div>{{ n.note }}</div>
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div class="panel-body" v-else>
+              <div class="empty-state">Klik salah satu baris kasus di tabel kiri untuk memeriksa riwayat atau memperbarui status tindak lanjut.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 04 SIMULASI SKOR TUNGGAL ==================== -->
+      <section v-if="activeTab === 'simulator'">
+        <div class="page-head">
+          <div>
+            <span class="folio-tag">04 / SIMULASI INTERAKTIF MODEL PYTORCH</span>
+            <h1 class="page-title">Evaluasi Skor Churn Pelanggan Tunggal</h1>
+            <p class="page-sub">Uji skenario perubahan kontrak, metode pembayaran, atau layanan tambahan untuk melihat dampaknya terhadap probabilitas churn.</p>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-sm" @click="applyPreset('risky')">Contoh: Kontrak Bulanan Baru</button>
+            <button type="button" class="btn btn-sm" @click="applyPreset('loyal')">Contoh: Kontrak Dua Tahun</button>
+          </div>
+        </div>
+
+        <div class="split-master-detail">
+          <form class="panel panel-body" @submit.prevent="submitSimulation">
+            <div class="group-divider">
+              <h2 class="group-caption">A. Akun &amp; Tagihan</h2>
+              <div class="form-grid">
+                <div class="field"><label>Tenure (Bulan)</label><input type="number" min="0" max="100" v-model.number="simForm.tenure" required></div>
+                <div class="field"><label>Jenis Kontrak</label><select v-model="simForm.Contract"><option v-for="o in opt.Contract" :key="o">{{ o }}</option></select></div>
+                <div class="field"><label>Metode Pembayaran</label><select v-model="simForm.PaymentMethod"><option v-for="o in opt.PaymentMethod" :key="o">{{ o }}</option></select></div>
+                <div class="field"><label>Tagihan Bulanan (USD)</label><input type="number" min="0" max="500" step="0.01" v-model.number="simForm.MonthlyCharges" required></div>
+                <div class="field"><label>Total Tagihan (USD)</label><input type="number" min="0" step="0.01" v-model.number="simTotalCharges" placeholder="otomatis"></div>
+                <div class="field"><label>Paperless Billing</label><select v-model="simForm.PaperlessBilling"><option>Yes</option><option>No</option></select></div>
+              </div>
+            </div>
+
+            <div class="group-divider">
+              <h2 class="group-caption">B. Layanan Telekomunikasi</h2>
+              <div class="form-grid">
+                <div class="field"><label>Phone Service</label><select v-model="simForm.PhoneService"><option>Yes</option><option>No</option></select></div>
+                <div class="field"><label>Multiple Lines</label><select v-model="simForm.MultipleLines"><option v-for="o in opt.phone" :key="o">{{ o }}</option></select></div>
+                <div class="field"><label>Internet Service</label><select v-model="simForm.InternetService"><option v-for="o in opt.InternetService" :key="o">{{ o }}</option></select></div>
+                <div class="field" v-for="f in addons" :key="f.key">
+                  <label>{{ f.label }}</label>
+                  <select v-model="simForm[f.key]"><option v-for="o in opt.net" :key="o">{{ o }}</option></select>
+                </div>
+              </div>
+            </div>
+
+            <div class="group-divider">
+              <h2 class="group-caption">C. Demografi Pelanggan</h2>
+              <div class="form-grid">
+                <div class="field"><label>Gender</label><select v-model="simForm.gender"><option>Female</option><option>Male</option></select></div>
+                <div class="field"><label>Senior Citizen</label><select v-model="simForm.SeniorCitizen"><option>No</option><option>Yes</option></select></div>
+                <div class="field"><label>Partner</label><select v-model="simForm.Partner"><option>No</option><option>Yes</option></select></div>
+                <div class="field"><label>Dependents</label><select v-model="simForm.Dependents"><option>No</option><option>Yes</option></select></div>
+              </div>
+            </div>
+
+            <div style="margin-top: 20px;">
+              <button type="submit" class="btn btn-primary" style="width:100%;" :disabled="busy">
+                {{ busy ? 'Menghitung...' : 'Hitung Prediksi Churn' }}
+              </button>
+            </div>
+          </form>
+
+          <aside class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Hasil Evaluasi Model</h2>
+              <span v-if="simResult" class="badge" :class="riskBadgeClass(simResult.risk_category)">Risiko {{ simResult.risk_category }}</span>
+            </div>
+            <div class="panel-body">
+              <div v-if="!simResult" class="empty-state">Lengkapi atribut pelanggan lalu klik <strong>Hitung Prediksi Churn</strong>.</div>
+              <template v-else>
+                <div class="spec-label">Estimasi Probabilitas Berhenti Berlangganan</div>
+                <div class="big-score">{{ (simResult.churn_probability * 100).toFixed(1) }}%</div>
+                <div class="score-meter">
+                  <div class="score-meter-fill" :style="{ width: (simResult.churn_probability * 100) + '%' }"></div>
+                </div>
+                <p style="margin: 12px 0;">
+                  Klasifikasi biner (ambang 50%):
+                  <strong>{{ simResult.prediction === 'Yes' ? 'Berpotensi Churn (Yes)' : 'Bertahan (No)' }}</strong>
+                </p>
+
+                <div style="padding: 10px 12px; background: var(--canvas); border-left: 3px solid var(--accent); margin: 14px 0;">
+                  <div class="spec-label">Rekomendasi Aksi Retensi</div>
+                  <div>{{ simResult.recommended_offer }}</div>
+                </div>
+
+                <span class="folio-tag">3 FAKTOR KONTRIBUSI TERBESAR</span>
+                <ul class="factor-list">
+                  <li v-for="f in simResult.top_factors" :key="f.feature">
+                    <span>{{ f.feature }}</span>
+                    <strong :style="{ color: f.contribution > 0 ? 'var(--high-ink)' : 'var(--low-ink)' }">
+                      {{ f.effect }} ({{ f.contribution > 0 ? '+' : '' }}{{ f.contribution.toFixed(3) }})
+                    </strong>
+                  </li>
+                </ul>
+              </template>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ==================== 05 BATCH CSV ==================== -->
+      <section v-if="activeTab === 'batch'">
+        <div class="page-head">
+          <div>
+            <span class="folio-tag">05 / PEMROSESAN SKOR MASSAL (CSV)</span>
+            <h1 class="page-title">Evaluasi &amp; Impor Batch CSV</h1>
+            <p class="page-sub">Unggah hingga 500 baris pelanggan sekaligus. Hasil diurutkan otomatis dari skor risiko tertinggi.</p>
+          </div>
+          <button type="button" class="btn" @click="downloadSampleCsv">Unduh Template CSV Contoh</button>
+        </div>
+
+        <div class="panel">
+          <div class="panel-body">
+            <div class="toolbar">
+              <div class="field">
+                <label for="csv-file">Pilih File CSV</label>
+                <input id="csv-file" type="file" accept=".csv,text/csv" @change="onCsvFileChange">
+              </div>
+              <label style="display:flex; align-items:center; gap:8px; font-size:13px; padding-bottom:6px;">
+                <input type="checkbox" v-model="batchPersist" :disabled="!canManageData">
+                <span>Simpan / perbarui ke direktori pelanggan <span v-if="!canManageData" class="folio-tag">(Khusus Lead/Admin)</span></span>
+              </label>
+              <button type="button" class="btn btn-primary" :disabled="busy || !batchCsvText.trim()" @click="submitBatchCsv">
+                Proses Batch CSV
+              </button>
+            </div>
+            <div class="field">
+              <label>Pratinjau / Tempel Isi CSV</label>
+              <textarea v-model="batchCsvText" rows="5" placeholder="customer_code,full_name,gender,SeniorCitizen,..."></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" v-if="batchResults.length">
+          <div class="panel-head">
+            <h2 class="panel-title">Hasil Pemeringkatan Batch ({{ batchResults.length }} Pelanggan)</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Peringkat</th>
+                  <th>Kode</th>
+                  <th>Nama</th>
+                  <th>Probabilitas</th>
+                  <th>Risiko</th>
+                  <th>Rekomendasi Tindakan</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(item, idx) in batchResults" :key="item.index">
+                  <td class="num">#{{ idx + 1 }}</td>
+                  <td class="num"><strong>{{ item.customer_code }}</strong></td>
+                  <td>{{ item.full_name }}</td>
+                  <td class="num"><strong>{{ (item.churn_probability * 100).toFixed(1) }}%</strong></td>
+                  <td><span class="badge" :class="riskBadgeClass(item.risk_category)">{{ item.risk_category }}</span></td>
+                  <td>{{ item.recommended_offer }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 06 ADMINISTRASI & LOG AUDIT ==================== -->
+      <section v-if="activeTab === 'admin' && canManageData">
+        <div class="page-head">
+          <div>
+            <span class="folio-tag">06 / TATA KELOLA SISTEM &amp; JEJAK AUDIT</span>
+            <h1 class="page-title">Log Audit Operasional &amp; Manajemen Akun</h1>
+            <p class="page-sub">Rekam jejak seluruh aktivitas autentikasi, prediksi, ekspor data, dan perubahan status kasus retensi.</p>
+          </div>
+          <button type="button" class="btn" @click="loadAdminData">Segarkan Log</button>
+        </div>
+
+        <!-- Manajemen Pengguna hanya untuk Admin -->
+        <div v-if="user.role === 'admin'" class="two-col" style="margin-bottom: 24px;">
+          <div class="panel">
+            <div class="panel-head"><h2 class="panel-title">Daftar Akun Staf ({{ usersList.length }})</h2></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Username</th><th>Nama Lengkap</th><th>Peran</th><th>Status</th><th>Aksi</th></tr></thead>
+                <tbody>
+                  <tr v-for="u in usersList" :key="u.id">
+                    <td><strong>{{ u.username }}</strong></td>
+                    <td>{{ u.full_name }}</td>
+                    <td><span class="badge">{{ u.role }}</span></td>
+                    <td><span class="badge" :class="u.is_active ? 'badge-low' : 'badge-high'">{{ u.is_active ? 'Aktif' : 'Nonaktif' }}</span></td>
+                    <td>
+                      <button
+                        v-if="u.id !== user.id"
+                        type="button"
+                        class="btn btn-sm"
+                        @click="toggleUserActive(u)"
+                      >{{ u.is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><h2 class="panel-title">Buat Akun Staf Baru</h2></div>
+            <form class="panel-body" @submit.prevent="createStaffUser">
+              <div class="form-grid">
+                <div class="field"><label>Username</label><input type="text" v-model.trim="newUser.username" required minlength="3"></div>
+                <div class="field"><label>Nama Lengkap</label><input type="text" v-model.trim="newUser.full_name" required></div>
+                <div class="field">
+                  <label>Peran (RBAC)</label>
+                  <select v-model="newUser.role"><option value="agent">agent</option><option value="lead">lead</option><option value="admin">admin</option></select>
+                </div>
+                <div class="field"><label>Password Awal (Min. 8 Karakter)</label><input type="password" v-model="newUser.password" required minlength="8"></div>
+              </div>
+              <div style="margin-top: 14px;">
+                <button type="submit" class="btn btn-primary" :disabled="busy">Tambah Pengguna</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Jejak Audit Terbaru ({{ auditLogs.length }})</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>ID</th><th>Waktu (UTC)</th><th>Pelaku</th><th>Peran</th><th>Aksi</th><th>Entitas</th><th>Rincian</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="log in auditLogs" :key="log.id">
+                  <td class="num">#{{ log.id }}</td>
+                  <td class="num">{{ formatTs(log.created_at) }}</td>
+                  <td><strong>{{ log.actor_username || 'anonim' }}</strong></td>
+                  <td>{{ log.actor_role || '-' }}</td>
+                  <td><span class="badge">{{ log.action }}</span></td>
+                  <td>{{ log.entity_type }} {{ log.entity_id ? '(' + log.entity_id + ')' : '' }}</td>
+                  <td class="num">{{ JSON.stringify(log.detail) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </template>
+</div>
+<script src="/static/vendor/vue.global.prod.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+services:
+  retainops:
+    build: .
+    container_name: retainops-app
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: production
+      DATABASE_PATH: /srv/backend/data/retainops.db
+      MODEL_PATH: /srv/backend/model/churn_model.pth
+      SECRET_KEY: replace-with-secure-random-hex-in-deployment
+      TOKEN_TTL_HOURS: "12"
+      AUTO_SEED: "true"
+    volumes:
+      - retainops_data:/srv/backend/data
+    restart: unless-stopped
+
+volumes:
+  retainops_data:
